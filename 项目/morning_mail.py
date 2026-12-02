@@ -2,6 +2,7 @@ import smtplib
 from email.mime.text import MIMEText
 from email.header import Header
 import requests
+import time
 
 # ================= 1. 配置 =================
 SMTP_SERVER = "smtp.qq.com"
@@ -25,31 +26,54 @@ RECIPIENTS = [
 
 # ================= 2. 获取天气与穿衣建议 (方向1) =================
 def get_weather_and_clothing(city):
-    try:
-        url = f"https://wttr.in/{city}?format=j1&lang=zh"
-        response = requests.get(url, timeout=15)
-        data = response.json()
-        current = data["current_condition"][0]
-        temp = int(current["temp_C"])  # 转成整数方便判断
-
-        try:
-            desc = current["lang_zh"][0]["value"]
-        except (KeyError, IndexError):
-            desc = current["weatherDesc"][0]["value"]
-
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+        temp = None
+        desc = None
+        url_wttr = f"https://wttr.in/{city}?format=j1&lang=zh"
+        for attempt in range(3):
+            try:
+                response = requests.get(url_wttr, headers=headers, timeout=10)
+                if response.status_code == 200 and response.text.strip().startswith('{'):
+                    data = response.json()
+                    current = data["current_condition"][0]
+                    temp = int(current["temp_C"])
+                    try:
+                        desc = current["lang_zh"][0]["value"]
+                    except (KeyError, IndexError):
+                        desc = current["weatherDesc"][0]["value"]
+                    break  # 成功获取，跳出重试循环
+            except Exception as e:
+                print(f"wttr.in 第 {attempt + 1} 次尝试失败: {e}")
+                time.sleep(1)  # 失败后等1秒再试
+        if temp is None:
+            print("⚠️ 主接口获取失败，正在切换备用接口...")
+            try:
+                # 这是一个国内常用的公益天气 API（支持拼音或中文）
+                backup_url = f"https://api.vvhan.com/api/weather?city={city}"
+                res = requests.get(backup_url, timeout=10)
+                backup_data = res.json()
+                if backup_data.get("success"):
+                    info = backup_data["info"]
+                    temp = int(info["temp"].replace("℃", ""))
+                    desc = info["type"]
+                else:
+                    raise Exception("备用接口返回数据异常")
+            except Exception as e:
+                print(f"备用接口也失败了: {e}")
         # 智能穿衣逻辑
-        if temp < 10:
-            clothes = "🥶 气温极低，记得穿羽绒服或厚棉服，千万别冻着！"
-        elif 10 <= temp < 20:
-            clothes = "🧥 天气微凉，建议穿外套或卫衣。"
-        elif 20 <= temp < 28:
-            clothes = "👕 温度适宜，穿长袖或短袖都可以。"
-        else:
-            clothes = "🥵 天气炎热，短袖短裤安排上，注意防晒多喝水！"
+        if temp is not None:
+            if temp < 10:
+                clothes = "🥶 气温极低，记得穿羽绒服或厚棉服，千万别冻着！"
+            elif 10 <= temp < 20:
+                clothes = "🧥 天气微凉，建议穿外套或卫衣。"
+            elif 20 <= temp < 28:
+                clothes = "👕 温度适宜，穿长袖或短袖都可以。"
+            else:
+                clothes = "🥵 天气炎热，短袖短裤安排上，注意防晒多喝水！"
 
-        return f"{desc}，当前温度 {temp}℃", clothes
-    except Exception as e:
-        return f"天气获取失败，请自行观察窗外。({e})", "穿衣建议获取失败。"
+            return f"{desc}，当前温度 {temp}℃", clothes
+        else:
+            return "天气接口被外星人劫持了，请自行探头观察窗外", "凭感觉穿吧，冷了就加衣服，热了就脱。"
 
 
 # ================= 3. 获取每日早报 (方向3) =================
